@@ -85,6 +85,12 @@ certificates are signed by hand, secrets come from an `.env` file, and the web i
 
 See its [README.md](openvox/reference_architectures/single_server/README.md) for the setup, backup and restore.
 
+### load_balanced
+
+The [load_balanced](openvox/reference_architectures/load_balanced) example adds compilers on further hosts and a load balancer in front of them, with `single_server` as the primary server.
+
+See its [README.md](openvox/reference_architectures/load_balanced/README.md) for the hosts and the order to set them up in.
+
 ## Kubernetes
 
 For a Helm-Chart using these containers have a look at: [openvoxproject/openvox-helm-chart](https://github.com/OpenVoxProject/openvox-helm-chart)

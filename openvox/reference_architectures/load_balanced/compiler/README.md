@@ -7,7 +7,7 @@ The primary server, which has the CA and OpenVoxDB, is the [single_server](../..
 - `compiler`: OpenVox Server without a CA. It stores facts, catalogs and reports in OpenVoxDB on the primary server.
 - `webhook` and `proxy` (profile `webhook`): deploy the control repository on this host when your Git server calls, with NGINX for TLS.
 
-Agents reach the compilers through a load balancer, which is not part of this directory.
+Agents reach the compilers through the [load balancer](../loadbalancer).
 
 Compilers add capacity, and agents keep getting catalogs while one of them is down.
 The primary server is still a single host: while it is down no certificate is signed and nothing reaches OpenVoxDB.
@@ -43,7 +43,7 @@ docker compose exec openvoxserver puppetserver ca sign --certname <COMPILER_FQDN
 ```
 
 The compiler answers on port 8140 about a minute later.
-Add it to the load balancer then.
+Add it to `haproxy/compilers.cfg` on the [load balancer](../loadbalancer/README.md#change-the-compilers) then.
 
 ## Test the compiler
 

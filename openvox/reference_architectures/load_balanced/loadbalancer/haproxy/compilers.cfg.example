@@ -1,0 +1,5 @@
+# Copy this file to compilers.cfg. One server line for each compiler:
+#   server <name for the log> <COMPILER_FQDN>:<port>
+backend compilers
+    server compiler01 compiler01.example.com:8140
+    server compiler02 compiler02.example.com:8140
