@@ -76,6 +76,7 @@ In your Git server, add a webhook for `https://<COMPILER_FQDN>:4000/api/v1/r10k/
 Each host deploys on its own, so for a moment after a push the compilers can hold different code.
 
 Once the profile is in use, name it in every later `docker compose up` as well, or set `COMPOSE_PROFILES=webhook` in `.env`.
+The webhook waits for the compiler, so on a compiler without a certificate `docker compose up -d` then returns only after you have signed its request on the primary server.
 
 ## Operations
 
