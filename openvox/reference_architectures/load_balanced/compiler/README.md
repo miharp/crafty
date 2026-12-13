@@ -2,6 +2,7 @@
 
 This directory runs one compiler of the [Load Balanced architecture](https://voxpupuli.org/docs/arch_load_balanced/).
 Use it on each compiler host.
+Run the commands on that host, in this directory: `compose.yaml` mounts files from it, so a Docker context or a remote Podman connection does not work.
 The primary server, which has the CA and OpenVoxDB, is the [single_server](../../single_server) example.
 
 - `compiler`: OpenVox Server without a CA. It stores facts, catalogs and reports in OpenVoxDB on the primary server.
