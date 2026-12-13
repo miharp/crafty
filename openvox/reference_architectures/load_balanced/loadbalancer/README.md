@@ -11,6 +11,8 @@ It is one load balancer, so agents get no catalog while it is down.
 
 ## Prepare
 
+Run the commands on the load balancer's host, in this directory: `compose.yaml` mounts `haproxy/` from it, so a Docker context or a remote Podman connection does not work.
+
 List the compilers:
 
 ```shell
