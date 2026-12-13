@@ -1,0 +1,125 @@
+---
+# One compiler. Values written as ${NAME} come from the .env file, see
+# .env.example.
+#
+# podman-compose passes an unquoted YAML boolean as "True" or "False", which
+# the images do not recognise, so the values are quoted.
+
+# Podman does not read the health check from the image, so it is repeated here.
+x-jvm-healthcheck: &jvm-healthcheck
+  test: ["CMD", "/healthcheck.sh"]
+  interval: 20s
+  timeout: 15s
+  start_period: 3m
+  retries: 12
+
+# Without a limit a container's log grows until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+
+services:
+  compiler:
+    image: ghcr.io/openvoxproject/openvoxserver:8.19.0
+    hostname: ${COMPILER_FQDN:?Set COMPILER_FQDN in .env}
+    environment:
+      OPENVOXSERVER_HOSTNAME: ${COMPILER_FQDN}
+      CERTNAME: ${COMPILER_FQDN}
+      # The CA is on the primary server.
+      CA_ENABLED: "false"
+      CA_HOSTNAME: ${PRIMARY_FQDN:?Set PRIMARY_FQDN in .env}
+      # Agents reach the compiler under the load balancer's name, so the
+      # certificate has to carry it. Only read on the first start.
+      DNS_ALT_NAMES: ${LOAD_BALANCER_FQDN:?Set LOAD_BALANCER_FQDN in .env}
+      # OpenVoxDB's certificate carries only the name openvoxdb, see extra_hosts.
+      OPENVOXDB_SERVER_URLS: https://openvoxdb:8081
+      # Nothing tells the compiler when the webhook has deployed new code, so
+      # it does not cache environments.
+      OPENVOXSERVER_ENVIRONMENT_TIMEOUT: "0"
+      # Sizing. The first line is the image default.
+      # OPENVOXSERVER_JAVA_ARGS: -Xms1024m -Xmx1024m -XX:SharedArchiveFile=/opt/puppetlabs/server/apps/puppetserver/puppetserver.jsa
+      # OPENVOXSERVER_MAX_ACTIVE_INSTANCES: "1"
+    extra_hosts:
+      - openvoxdb:${PRIMARY_ADDRESS:?Set PRIMARY_ADDRESS in .env}
+    volumes:
+      - code:/etc/puppetlabs/code
+      - compiler-ssl:/etc/puppetlabs/puppet/ssl
+    networks:
+      default:
+        aliases:
+          - ${COMPILER_FQDN}
+    ports:
+      - ${COMPILER_PORT:-8140}:8140
+    healthcheck: *jvm-healthcheck
+    logging: *logging
+    restart: always
+
+### Profile: webhook ##########################################################
+  webhook:
+    image: ghcr.io/voxpupuli/r10k-webhook:2.14.3
+    hostname: webhook
+    environment:
+      PUPPET_CONTROL_REPO: ${PUPPET_CONTROL_REPO:-}
+      USER: ${WEBHOOK_USER:-}
+      PASSWORD: ${WEBHOOK_PASSWORD:-}
+    volumes:
+      - code:/etc/puppetlabs/code
+      # For a private repository over SSH, mount a directory that holds the
+      # deploy key and a known_hosts file:
+      # - ./r10k-ssh:/home/puppet/.ssh:ro,z
+    logging: *logging
+    restart: always
+    profiles:
+      - webhook
+    depends_on:
+      compiler:
+        condition: service_healthy
+
+  # TLS for the webhook, which is not published directly.
+  proxy:
+    image: docker.io/nginx:1.31.11
+    hostname: proxy
+    environment:
+      COMPILER_FQDN: ${COMPILER_FQDN}
+      # Makes the container's DNS server available to the template, so that
+      # nginx finds the webhook again after that container is recreated.
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    volumes:
+      - ./proxy/default.conf.template:/etc/nginx/templates/default.conf.template:ro,z
+      - ./proxy/secrets:/etc/nginx/secrets:ro,z
+    ports:
+      - ${WEBHOOK_PORT:-4000}:4000
+    logging: *logging
+    restart: always
+    profiles:
+      - webhook
+    depends_on:
+      - webhook
+
+### Profile: test #############################################################
+  testing:
+    image: ghcr.io/openvoxproject/openvoxagent:8.34.0
+    hostname: test-agent
+    command:
+      - agent
+      - --test
+      - --server=${COMPILER_FQDN}
+      - --ca_server=${PRIMARY_FQDN}
+      - --certname=test-${COMPILER_FQDN}
+      - --waitforcert=15
+    volumes:
+      - agent-ssl:/etc/puppetlabs/puppet/ssl
+    profiles:
+      - test
+
+# No volume name may be the start of another one: podman-compose would then
+# take the two for the same volume.
+volumes:
+  code:
+  compiler-ssl:
+  agent-ssl:
+
+networks:
+  default:
+    name: crafty-compiler
