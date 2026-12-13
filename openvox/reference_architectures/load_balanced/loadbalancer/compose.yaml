@@ -1,0 +1,31 @@
+---
+# The load balancer in front of the compilers. Its settings are in haproxy/.
+
+# Without a limit a container's log grows until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+
+services:
+  loadbalancer:
+    image: docker.io/haproxy:3.4.9
+    hostname: loadbalancer
+    command:
+      - haproxy
+      - -f
+      - /usr/local/etc/haproxy/haproxy.cfg
+      - -f
+      - /usr/local/etc/haproxy/compilers.cfg
+    volumes:
+      # The directory and not the files, so that a reload sees a file an
+      # editor has replaced.
+      - ./haproxy:/usr/local/etc/haproxy:ro,z
+    ports:
+      - ${LOAD_BALANCER_PORT:-8140}:8140
+    logging: *logging
+    restart: always
+
+networks:
+  default:
+    name: crafty-loadbalancer

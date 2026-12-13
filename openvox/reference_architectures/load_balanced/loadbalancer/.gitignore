@@ -1,0 +1,3 @@
+.env
+haproxy/compilers.cfg
+haproxy/ca.pem
