@@ -23,3 +23,9 @@ Foreman and the monitoring stack from the architecture page are not included.
 4. On each node, set `server` in `puppet.conf` to the load balancer's name and `ca_server` to the primary server's name.
 
 To add a compiler later, add its name to `OPENVOXDB_EXTRA_CERTNAMES` on the primary server, start it, and add it to `haproxy/compilers.cfg` on the load balancer.
+
+## Podman
+
+The commands in the READMEs use Docker.
+The compiler and the load balancer also run with Podman: use `podman compose` in place of `docker compose`.
+[Podman](../single_server/README.md#podman) in the single_server README has the details, among them what a host needs to start its containers again after a reboot.
