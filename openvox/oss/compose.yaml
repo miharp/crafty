@@ -127,6 +127,8 @@ services:
     container_name: crafty-testing
     hostname: crafty-testing
     volumes:
+      # OpenVox 9 agents have no default server.
+      - ./puppet.conf:/etc/puppetlabs/puppet/puppet.conf:ro
       - agent-ssl:/etc/puppetlabs/puppet/ssl
     restart: always
     profiles:
