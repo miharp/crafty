@@ -29,9 +29,15 @@ jobs:
           OPENVOXDB_POSTGRES_PASSWORD: not-a-secret
           OPENVOXDB_POSTGRES_READ_PASSWORD: not-a-secret
           PUPPETBOARD_SECRET_KEY: not-a-secret
+          # Nor does the load_balanced compiler without these.
+          COMPILER_FQDN: compiler01.example.com
+          PRIMARY_FQDN: openvox.example.com
+          PRIMARY_ADDRESS: 192.0.2.10
+          LOAD_BALANCER_FQDN: openvox-lb.example.com
         run: |
           status=0
-          for file in openvox/*/compose.yaml openvox/reference_architectures/*/compose.yaml; do
+          for file in openvox/*/compose.yaml openvox/reference_architectures/*/compose.yaml \
+            openvox/reference_architectures/*/*/compose.yaml; do
             if docker compose --profile '*' -f "$file" config --quiet; then
               echo "ok: $file"
             else
@@ -204,5 +210,132 @@ jobs:
       - name: Clean up
         run: |
           ./clean.sh
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+
+  load_balanced:
+    name: Smoke test load_balanced
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # The primary server, a compiler and the load balancer share the runner, on
+    # ports 8140, 8141 and 8142. They reach each other through the runner, as
+    # three hosts would through the network.
+    defaults:
+      run:
+        working-directory: openvox/reference_architectures/load_balanced
+    steps:
+      - name: Repository checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the primary server from single_server
+        working-directory: openvox/reference_architectures/single_server
+        run: |
+          cat >.env <<EOF
+          SERVER_FQDN=openvox.example.com
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          OPENVOXDB_POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          OPENVOXDB_POSTGRES_READ_PASSWORD=$(openssl rand -hex 32)
+          PUPPETBOARD_SECRET_KEY=$(openssl rand -hex 32)
+          OPENVOXDB_PORT=8081
+          OPENVOXDB_EXTRA_CERTNAMES=compiler01.example.com
+          CA_ALLOW_SUBJECT_ALT_NAMES=true
+          EOF
+          # The server, PostgreSQL and OpenVoxDB. The compiler needs no more.
+          docker compose up -d openvoxdb
+          # Signing fails until OpenVoxDB has sent its request.
+          timeout 300 sh -c 'until docker compose exec -T openvoxserver puppetserver ca sign --certname openvoxdb; do sleep 5; done'
+          docker compose up -d --wait openvoxdb
+
+      - name: Start the compiler
+        working-directory: openvox/reference_architectures/load_balanced/compiler
+        run: |
+          cat >.env <<EOF
+          COMPILER_FQDN=compiler01.example.com
+          PRIMARY_FQDN=openvox.example.com
+          PRIMARY_ADDRESS=host-gateway
+          LOAD_BALANCER_FQDN=openvox-lb.example.com
+          COMPILER_PORT=8141
+          EOF
+          # The runner has no DNS for the example names.
+          cat >compose.override.yaml <<EOF
+          services:
+            compiler:
+              extra_hosts:
+                - openvox.example.com:host-gateway
+            testing:
+              extra_hosts:
+                - openvox.example.com:host-gateway
+                - openvox-lb.example.com:host-gateway
+          EOF
+          docker compose up -d
+          timeout 300 sh -c 'until docker compose --project-directory ../../single_server exec -T openvoxserver puppetserver ca sign --certname compiler01.example.com; do sleep 5; done'
+          docker compose up -d --wait
+
+      - name: Start the load balancer
+        working-directory: openvox/reference_architectures/load_balanced/loadbalancer
+        run: |
+          cat >haproxy/compilers.cfg <<EOF
+          backend compilers
+              server compiler01 compiler01.example.com:8141
+          EOF
+          curl -fsSk https://localhost:8140/puppet-ca/v1/certificate/ca -o haproxy/ca.pem
+          echo LOAD_BALANCER_PORT=8142 >.env
+          cat >compose.override.yaml <<EOF
+          services:
+            loadbalancer:
+              extra_hosts:
+                - compiler01.example.com:host-gateway
+          EOF
+          docker compose up -d
+          timeout 60 sh -c 'until docker compose logs loadbalancer | grep -q "compiler01 succeeded"; do sleep 3; done'
+
+      - name: Run an agent through the load balancer and sign its request
+        working-directory: openvox/reference_architectures/load_balanced/compiler
+        run: |
+          # ca_port follows serverport unless it is set.
+          docker compose --profile test run -T --rm testing agent --test \
+            --server=openvox-lb.example.com --serverport=8142 \
+            --ca_server=openvox.example.com --ca_port=8140 \
+            --certname=lb-agent --waitforcert=15 >agent.log 2>&1 &
+          agent=$!
+          timeout 120 sh -c 'until docker compose --project-directory ../../single_server exec -T openvoxserver puppetserver ca sign --certname lb-agent; do sleep 5; done'
+          # agent -t exits 0 when nothing changed and 2 when it applied changes.
+          rc=0
+          wait "$agent" || rc=$?
+          cat agent.log
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+          grep -q 'Catalog compiled by compiler01.example.com' agent.log
+
+      - name: Check that the agent's report reached OpenVoxDB
+        working-directory: openvox/reference_architectures/single_server
+        run: |
+          # OpenVoxDB stores reports asynchronously, so give it a moment.
+          for _ in $(seq 1 10); do
+            if docker compose exec -T openvoxdb curl -fsS http://localhost:8080/pdb/query/v4/nodes |
+              grep -q '"latest_report_hash":"'; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::OpenVoxDB has no report from the agent"
+          exit 1
+
+      - name: Show container state and logs
+        if: failure()
+        run: |
+          for dir in ../single_server compiler loadbalancer; do
+            docker compose --project-directory "$dir" --profile test ps -a
+            docker compose --project-directory "$dir" --profile test logs --tail 100
+          done
+
+      - name: Clean up
+        run: |
+          docker compose --project-directory loadbalancer down
+          compiler/clean.sh
+          ../single_server/clean.sh
           test -z "$(docker ps -aq)"
           test -z "$(docker volume ls -q)"
