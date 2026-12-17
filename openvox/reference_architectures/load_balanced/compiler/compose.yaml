@@ -21,7 +21,7 @@ x-logging: &logging
 
 services:
   compiler:
-    image: ghcr.io/openvoxproject/openvoxserver:8.19.0
+    image: ghcr.io/openvoxproject/openvoxserver:9.3.0
     hostname: ${COMPILER_FQDN:?Set COMPILER_FQDN in .env}
     environment:
       OPENVOXSERVER_HOSTNAME: ${COMPILER_FQDN}
@@ -99,7 +99,7 @@ services:
 
 ### Profile: test #############################################################
   testing:
-    image: ghcr.io/openvoxproject/openvoxagent:8.34.0
+    image: ghcr.io/openvoxproject/openvoxagent:9.5.0
     hostname: test-agent
     command:
       - agent
